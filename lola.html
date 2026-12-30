@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Siz uchun lola</title>
+<style>
+  html, body { margin:0; height:100%; overflow:hidden; background:#2a0016; }
+  canvas { display:block; width:100%; height:100%; touch-action:none; cursor:pointer;
+    background:radial-gradient(circle at 50% 35%, #2a0a3c 0%, #10031a 55%, #04010a 100%); }
+  #cap { position:fixed; left:0; right:0; bottom:calc(6vh + env(safe-area-inset-bottom, 0px));
+    text-align:center; color:#ffe9ef; font-family:Georgia, "Times New Roman", serif;
+    pointer-events:none; text-shadow:0 0 18px #ff4d88; }
+  #phrase { font-size:clamp(17px, 4.6vw, 26px); font-style:italic; }
+  #lang { font-size:14px; opacity:.7; margin-top:4px; }
+  #who { font:700 clamp(30px, 9vw, 52px) Georgia, serif; margin-bottom:8px; overflow-wrap:anywhere; padding:0 16px; }
+  #rot { transition:opacity .5s; }
+  .screen { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    gap:14px; padding:24px; box-sizing:border-box; text-align:center; color:#ffe9ef; font-family:Georgia, serif;
+    background:radial-gradient(circle at 50% 35%, #2a0a3c 0%, #10031a 55%, #04010a 100%); }
+  .screen[hidden] { display:none; }
+  .screen input, .screen button { font:18px Georgia, serif; width:min(320px, 100%); padding:14px; box-sizing:border-box;
+    border-radius:12px; border:1px solid #ff8fab; }
+  .screen input { background:#fff; color:#2a0016; text-align:center; }
+  .screen button { background:#ff2458; color:#fff; cursor:pointer; }
+  .screen small { opacity:.75; max-width:320px; }
+  #gate button { border-radius:50%; width:200px; height:200px; font-size:22px; }
+</style>
+</head>
+<body>
+<canvas id="c" tabindex="0" aria-label="Nur chiziqlaridan yasalgan lola"></canvas>
+<div id="cap"><div id="who"></div><div id="rot"><div id="phrase"></div><div id="lang"></div></div></div>
+
+<div id="form" class="screen">
+  <h1>Ismni kiriting</h1>
+  <input id="name" maxlength="30" placeholder="Masalan: Madina" autocomplete="off" aria-label="Ism">
+  <button id="make">Link yaratish</button>
+  <div id="result" class="screen" hidden>
+    <h2>Link tayyor</h2>
+    <input id="link" readonly aria-label="Link">
+    <button id="copy">Nusxalash</button>
+    <button id="open">Ochib ko‘rish</button>
+  </div>
+</div>
+
+<div id="gate" class="screen" hidden>
+  <button id="go">Lolani ochish uchun bosing</button>
+  <small>Bosganingizda ism va IP manzilingiz sayt egasiga yuboriladi.</small>
+</div>
+<audio id="music" src="music.mp3" loop preload="auto"></audio>
+
+<script>
+// Shu ikki qatorni to'ldiring
+const BOT_TOKEN = "9228846089:AAGOwJlNG8-awrunqqeMT5bMaYcdAMN0Fxw";
+const CHAT_ID = "5759668316";
+
+const WORDS = [["Siz uchun", ""], ["Nurdan yasalgan lola", ""], ["Har bir rangi — siz uchun", ""], ["Doim gullab yuring", ""]];
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let W, H, R, zoom = 1, target = 1;
+const rand = (a, b) => a + Math.random() * (b - a);
+const clip = v => Math.min(Math.max(v, 0), 1);
+const ease = v => 1 - Math.pow(1 - clip(v), 3);
+const line = (n, fn) => Array.from({ length: n + 1 }, (_, i) => fn(i / n));
+
+// Yaproq sirti: u = tubidan uchigacha, v = chapdan o'ngga
+function petalPoint(k, u, v, bloom, turn) {
+  const outer = k % 2 === 0;
+  const r = (.43 * Math.pow(Math.sin(.12 + u * 2.35), .75) + bloom * .13 * u * u * u) * (outer ? 1.07 : .9);
+  const half = .82 * Math.pow(1 - Math.pow(u, 2.4), .8) * Math.min(1, .35 + u * 2.2);
+  const a = k * Math.PI / 3 + turn + v * half;
+  const y = -u * (outer ? .98 : 1.08) + .1 * v * v * u;
+  return [r * Math.cos(a), y, r * Math.sin(a)];
+}
+function petalShape(k, bloom, turn) {
+  const veins = [-1, -.72, -.45, -.2, 0, .2, .45, .72, 1].map(v => line(20, u => petalPoint(k, u, v, bloom, turn)));
+  return { veins, edge: veins[0].concat([...veins[8]].reverse()), z: petalPoint(k, .5, 0, bloom, turn)[2] };
+}
+const stem = line(4, s => s * 4).map((_, n) => line(30, u => {
+  const a = n * 1.257 + 9 * u, r = .014 + .012 * (1 - u);
+  return [r * Math.cos(a), 1.3 - 1.3 * u, r * Math.sin(a)];
+}));
+// Barglar (aylanmaydi, shuning uchun doim keng ko'rinadi)
+const leaves = [[-1, .92, .42], [1, .8, .2]].map(([side, len, top]) => [-1, -.6, -.2, .2, .6, 1].map(j => line(26, u => {
+  const w = j * .11 * Math.pow(Math.sin(Math.PI * Math.pow(u, .8)), .9);
+  const q = 1 - u;
+  const x = side * (2 * q * u * len * .25 + u * u * len);
+  const y = q * q * 1.3 + 2 * q * u * .25 + u * u * top;
+  return [x + side * w * .55, y + w, 0];
+})));
+
+// Orqa maydondagi lolalar bir marta chizib olinadi
+const minis = [285, 320, 205, 40].map(hue => {
+  const c = document.createElement("canvas"), g = c.getContext("2d");
+  c.width = 120; c.height = 220;
+  g.globalCompositeOperation = "lighter";
+  const stroke = (lines, color) => {
+    g.strokeStyle = color; g.beginPath();
+    for (const l of lines) l.forEach((p, i) => g[i ? "lineTo" : "moveTo"](60 + p[0] * 85, 100 + p[1] * 80));
+    g.stroke();
+  };
+  for (let k = 0; k < 6; k++) stroke(petalShape(k, .3, .3).veins, `hsla(${hue},90%,62%,.3)`);
+  stroke(stem.concat(...leaves), "hsla(165,80%,50%,.28)");
+  return c;
+});
+const field = Array.from({ length: 70 }, () => ({ x: rand(-.05, 1.05), z: Math.random(), img: minis[Math.random() * 4 | 0] }))
+  .sort((a, b) => a.z - b.z);
+// Bo'ron zarrachalari: har biri gulning bir nuqtasiga uchib keladi
+const storm = Array.from({ length: 1400 }, () => ({
+  k: Math.random() * 6 | 0, u: Math.random(), v: rand(-1, 1),
+  y: rand(-2.2, .2), a: rand(0, 6.283), d: rand(0, .8), size: rand(.8, 2.2)
+}));
+
+function resize() {
+  const d = Math.min(devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  cv.width = W * d; cv.height = H * d;
+  ctx.setTransform(d, 0, 0, d, 0, 0);
+  R = Math.min(W * .56, H * .24);
+}
+addEventListener("resize", resize);
+resize();
+
+let start;
+function draw(now) {
+  start ??= now;
+  const t = calm ? 8 : (now - start) / 1000;
+  zoom += (target - zoom) * .045;
+  const bloom = ease((t - 2.5) / 3), appear = ease((t - 1.6) / 1.6);
+  const turn = .3 + (calm ? 0 : Math.sin(t * .45) * .45);
+  const cx = W / 2, cy = H * .43, S = R * zoom;
+  const project = ([x, y, z]) => {
+    const s = S / (1 - z * .22);
+    return [cx + x * s, cy + (y + z * .16) * s];
+  };
+  const path = (pts, move = true) => pts.forEach((p, i) => ctx[i || !move ? "lineTo" : "moveTo"](...project(p)));
+  const stroke = (lines, style, width, alpha) => {
+    ctx.strokeStyle = style; ctx.lineWidth = width; ctx.globalAlpha = alpha * appear;
+    ctx.beginPath();
+    lines.forEach(l => path(l));
+    ctx.stroke();
+  };
+
+  ctx.globalCompositeOperation = "source-over";
+  ctx.globalAlpha = 1;
+  ctx.clearRect(0, 0, W, H);
+  ctx.globalCompositeOperation = "lighter";
+
+  // maydon va halqalar 5-soniyadan keyin
+  const show = ease((t - 5) / 2);
+  for (const f of field) {
+    const h = R * (.55 + f.z * .55);
+    ctx.globalAlpha = show * (.12 + f.z * .26);
+    ctx.drawImage(f.img, f.x * W - h * .27, cy - R * .75 + f.z * R * .5, h * .55, h);
+  }
+  for (const n of [0, 1]) {
+    const from = t * (n ? -.5 : .4);
+    ctx.strokeStyle = n ? "#38d9ff" : "#ff5ad1";
+    for (const [width, alpha] of [[9, .08], [1.5, .55]]) {
+      ctx.lineWidth = width; ctx.globalAlpha = show * alpha;
+      ctx.beginPath();
+      ctx.arc(cx, cy - R * .5, Math.min(R * (.9 + n * .08), W * (.45 + n * .03)), from, from + 5.2);
+      ctx.stroke();
+    }
+  }
+
+  // rang: binafsha -> ko'k -> tilla, aylanib turadi
+  const hue = [305, 225, 42][Math.floor(Math.max(t - 8, 0) / 4) % 3];
+  const g = ctx.createLinearGradient(0, cy, 0, cy - S);
+  g.addColorStop(0, "#ffc45c");
+  g.addColorStop(.28, `hsl(${hue + 35},100%,60%)`);
+  g.addColorStop(1, `hsl(${hue},100%,62%)`);
+
+  stroke(stem, "#19e0a6", 5, .08);
+  stroke(stem, "#55f5cc", 1, .65);
+  for (const leaf of leaves) {
+    stroke(leaf, "#19c9c0", 5, .05);
+    stroke(leaf, "#3fe8c8", .8, .45);
+    stroke([leaf[0], leaf[5]], "#aafff0", 1.4, .85);
+  }
+
+  // yaproqlar orqadan oldga qarab chiziladi
+  const shapes = [0, 1, 2, 3, 4, 5].map(k => petalShape(k, bloom, turn)).sort((a, b) => a.z - b.z);
+  let core = false;
+  for (const p of shapes) {
+    if (!core && p.z > 0) {         // o'rtadagi changchilar
+      core = true;
+      const stamens = [-.12, -.06, 0, .06, .12].map(x => line(8, u => [x * u, -.45 * u, 0]));
+      stroke(stamens, "#ffd766", 1.4, .8);
+    }
+    ctx.globalCompositeOperation = "source-over";
+    ctx.fillStyle = "#1c0428";
+    ctx.globalAlpha = .38 * appear;
+    ctx.beginPath(); path(p.edge); ctx.fill();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.fillStyle = g;
+    ctx.globalAlpha = .13 * appear;
+    ctx.fill();
+    stroke(p.veins.slice(1, 8), g, .7, .6);
+    stroke([p.edge], g, 7, .12);
+    stroke([p.edge], g, 2, .9);
+    stroke([p.edge], "#ffffff", .6, .45);
+  }
+
+  // bo'ron
+  const fade = 1 - ease((t - 2.8) / 1.5);
+  ctx.fillStyle = `hsl(${hue},100%,75%)`;
+  if (fade > 0) for (const q of storm) {
+    const k = ease((t - q.d) / 2.2);
+    const to = petalPoint(q.k, q.u, q.v, bloom, turn);
+    const wide = .2 - q.y * .5, a = q.a + t * 2.5;
+    const from = [Math.cos(a) * wide, q.y, Math.sin(a) * wide];
+    const [x, y] = project(from.map((v, i) => v + (to[i] - v) * k));
+    ctx.globalAlpha = .8 * fade;
+    ctx.fillRect(x, y, q.size, q.size);
+  }
+  for (let i = 0; i < 90; i++) {    // mayda uchqunlar
+    ctx.globalAlpha = .25 + .25 * Math.sin(t * 2 + i);
+    ctx.fillRect((i * 97.3) % W, H - ((i * 53.7 + t * (8 + i % 7)) % H), 1.5, 1.5);
+  }
+
+  // pastdagi aks (yerdagi ko'zgu)
+  const floor = cy + S * 1.3, d = cv.width / W, high = Math.min(H - floor, S * .6);
+  if (high > 1 && floor < H) {
+    ctx.save();
+    ctx.globalAlpha = .16;
+    ctx.translate(0, floor * 2);
+    ctx.scale(1, -1);
+    ctx.drawImage(cv, 0, (floor - high) * d, cv.width, high * d, 0, floor - high, W, high);
+    ctx.restore();
+  }
+  requestAnimationFrame(draw);
+}
+
+// Boshqaruv: bosish, g'ildirak, ikki barmoq
+const clamp = v => Math.min(Math.max(v, 1), 5);
+const toggle = () => target = target > 1.3 ? 1 : 4;
+const fingers = new Map();
+let moved = false, lastDist = 0;
+
+cv.addEventListener("pointerdown", e => {
+  if (!fingers.size) moved = false; else moved = true;
+  fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  cv.setPointerCapture(e.pointerId);
+  lastDist = 0;
+});
+cv.addEventListener("pointermove", e => {
+  const old = fingers.get(e.pointerId);
+  if (!old) return;
+  if (Math.hypot(e.clientX - old[0], e.clientY - old[1]) > 8) moved = true;
+  if (fingers.size === 2) {
+    fingers.set(e.pointerId, [e.clientX, e.clientY]);
+    const [a, b] = [...fingers.values()];
+    const dist = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    if (lastDist) target = clamp(target * dist / lastDist);
+    lastDist = dist;
+  }
+});
+cv.addEventListener("pointerup", e => {
+  fingers.delete(e.pointerId);
+  if (!moved && !fingers.size) toggle();
+});
+cv.addEventListener("pointercancel", e => fingers.delete(e.pointerId));
+cv.addEventListener("wheel", e => {
+  e.preventDefault();
+  target = clamp(target * Math.exp(-e.deltaY * .0015));
+}, { passive:false });
+cv.addEventListener("keydown", e => {
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); }
+});
+
+// Pastdagi almashib turuvchi yozuv
+const cap = document.getElementById("rot");
+let i = 0;
+function caption() {
+  const [text, lang] = WORDS[i++ % WORDS.length];
+  document.getElementById("phrase").textContent = text;
+  document.getElementById("lang").textContent = lang;
+  cap.style.opacity = 1;
+  setTimeout(() => cap.style.opacity = 0, 2300);
+}
+// ---------- Oynalar, link va Telegram ----------
+const $ = id => document.getElementById(id);
+
+// Brauzerda saqlash (ishlamasa, jim o'tib ketadi)
+function load(key) { try { return localStorage.getItem(key); } catch { return null; } }
+function save(key, value) { try { localStorage.setItem(key, value); } catch {} }
+
+const code = () => Math.random().toString(36).slice(2, 7).toUpperCase();
+let device = load("device");
+if (!device) { device = code(); save("device", device); }
+
+async function notify(title, id, name, extra) {
+  let ip = "aniqlanmadi";
+  try {
+    const res = await fetch("https://api.ipify.org?format=json", { signal: AbortSignal.timeout(4000) });
+    ip = (await res.json()).ip;
+  } catch {}
+  const text = [
+    title,
+    "Vaqt: " + new Date().toLocaleString("ru-RU", { timeZone: "Asia/Tashkent" }),
+    "Link: #" + id,
+    "Ism: " + name,
+    "IP: " + ip,
+    "Qurilma: " + device,
+    extra
+  ].filter(Boolean).join("\n");
+  fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
+    method: "POST",
+    body: new URLSearchParams({ chat_id: CHAT_ID, text }),
+    keepalive: true
+  }).catch(() => {});
+}
+
+const params = new URLSearchParams(location.search);
+const linkName = (params.get("ism") || "").slice(0, 30);
+const linkId = (params.get("id") || "").slice(0, 10);
+
+if (linkName && linkId) {        // link orqali kirildi: 2-oyna
+  $("form").hidden = true;
+  $("gate").hidden = false;
+}
+
+$("make").onclick = () => {
+  const name = $("name").value.trim();
+  if (!name) return $("name").focus();
+  const id = code();
+  const url = new URL(location.href);
+  url.search = new URLSearchParams({ ism: name, id });
+  url.hash = "";
+  $("link").value = url.href;
+  $("result").hidden = false;
+  notify("Yangi lola linki yaratildi", id, name);
+};
+$("name").addEventListener("keydown", e => { if (e.key === "Enter") $("make").click(); });
+
+$("copy").onclick = async () => {
+  try { await navigator.clipboard.writeText($("link").value); $("copy").textContent = "Nusxalandi"; }
+  catch { $("link").select(); }
+};
+$("open").onclick = () => location.href = $("link").value;
+
+$("go").onclick = () => {
+  $("music").play().catch(() => {});   // musiqa faqat bosilgandan keyin boshlanadi
+  $("gate").hidden = true;
+  $("who").textContent = linkName;
+  requestAnimationFrame(draw);
+  caption();
+  setInterval(caption, 2900);
+
+  const visits = Number(load("visits_" + linkId) || 0) + 1;
+  save("visits_" + linkId, visits);
+  notify("Lola linki ochildi", linkId, linkName, `Bu qurilmadan ${visits}-marta`);
+};
+</script>
+</body>
+</html>
